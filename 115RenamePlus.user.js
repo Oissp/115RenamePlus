@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name                115RenamePlus
 // @namespace           https://github.com/Oissp/115RenamePlus/
-// @version             0.12.1-beta.28
+// @version             0.12.1-beta.29
 // @updateURL           https://raw.githubusercontent.com/Oissp/115RenamePlus/master/115RenamePlus.user.js
 // @downloadURL         https://raw.githubusercontent.com/Oissp/115RenamePlus/master/115RenamePlus.user.js
 // @description         根据现有的文件名<番号>查询并修改文件名
@@ -1398,11 +1398,22 @@
                 return { ok: false, msg: "JavMeta未查到结果" };
             }
             let d = res.data;
-            // partial 是「只抓过列表页」的记录：标题、日期有，片商/系列/演员还是空的，
-            // 拿它改名会丢掉演员名，等后台补全后再来
-            if (d.partial) {
-                console.log('[115RenamePlus] JavMeta记录待补全:', fh_query);
-                return { ok: false, msg: "JavMeta这条还没补全，稍后再试" };
+            // **判断标准是「改名要用的字段够不够」，不是 partial 这个标记。**
+            // partial 的语义已经变了：早期只有「按前缀列举」会这么写（那时确实
+            // 片商/系列/演员全空），但 2026-11-24 起服务端用 r18 全量导入灌进来
+            // 41 万条，同样标 partial——而那一批标题/日期/片商/女演员都是齐的
+            // （线上实测：partial 的 413,866 条里，52.7% 女演员都有）。
+            // 按旧写法整条跳过，等于把「能改名的完整记录」也一起拒了：用户被要过
+            // 6 次的 START-114 就是典型，字段一个不缺却只能看到「稍后再试」。
+            // 改名真正必需的是标题（buildNewName 没标题会返回 undefined），
+            // 番号本身来自文件名、日期与演员都是可缺省的。
+            if (!d.title) {
+                console.log('[115RenamePlus] JavMeta记录没有标题，无法改名:', fh_query, 'partial=', !!d.partial);
+                return { ok: false, msg: "JavMeta这条还没有标题，稍后再试" };
+            }
+            // 没有女演员照样改（名字里少一截演员名），只记一行日志方便排查
+            if (!(d.actresses && d.actresses.length)) {
+                console.log('[115RenamePlus] JavMeta这条没有女演员，按无演员改名:', fh_query, 'partial=', !!d.partial);
             }
             return {
                 ok: true,
