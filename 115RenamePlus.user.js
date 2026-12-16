@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name                115RenamePlus
 // @namespace           https://github.com/Oissp/115RenamePlus/
-// @version             0.12.1-beta.29
+// @version             0.12.1-beta.30
 // @updateURL           https://raw.githubusercontent.com/Oissp/115RenamePlus/master/115RenamePlus.user.js
 // @downloadURL         https://raw.githubusercontent.com/Oissp/115RenamePlus/master/115RenamePlus.user.js
 // @description         根据现有的文件名<番号>查询并修改文件名
@@ -2252,7 +2252,7 @@
 			t = title.match(/T28[\-_]\d{3,4}/);
 			// 一本道（序号固定 3 位）
 			if (!t) {
-				let m1p = title.match(/1PONDO[\-_ ]?(\d{6})[\-_](\d{1,4})(?!\d)/);
+				let m1p = title.match(/1PON(?:DO)?[\-_ ]?(\d{6})[\-_](\d{1,4})(?!\d)/);
 				if (m1p) {
 					// fh 仍是裸号（JavBus / JavDB 认它，保持老行为不变）；
 					// JavMeta 库里存的是带站点前缀的键，走 fhQuery。
@@ -2264,7 +2264,7 @@
 				}
 			}if (!t) {
 				//10MUSUME（序号固定 2 位）
-				let m10mu = title.match(/10MUSUME[\-_ ]?(\d{6})[\-_](\d{1,4})(?!\d)/);
+				let m10mu = title.match(/10MU(?:SUME)?[\-_ ]?(\d{6})[\-_](\d{1,4})(?!\d)/);
 				if (m10mu) {
 					// 原来这里先 replace("10MUSUME","") 再 replace("10MUSUME-","")：
 					// 第一条就把前缀连分隔符一起去掉了，剩下 `-101026_01`——
@@ -2280,7 +2280,7 @@
 				// 它的前缀长 12 个字母，通用那条 `[A-Z]{2,10}` 从第 3 个字符开始吃，
 				// 得到 `COPACOMAMA-091726` —— 前缀残了、后面的序号也丢了，
 				// 服务端只能当垃圾号记进待补队列。
-				let mPaco = title.match(/PACOPACOMAMA[\-_ ]?(\d{5,6})[\-_](\d{1,3})(?!\d)/);
+				let mPaco = title.match(/PACOPACO(?:MAMA)?[\-_ ]?(\d{5,6})[\-_](\d{1,3})(?!\d)/);
 				if (mPaco) {
 					// 5 位的日期（`91726` = 091726）是老库里的另一种写法，补回 6 位
 					let date = mPaco[1].padStart(6, "0");
@@ -2293,6 +2293,15 @@
 				t = title.match(/HEYZO[\-_]{0,1}\d{4}/);
 			}
 			if (!t) {
+				// Caribbeancom PR（javu 库里的前缀是 CARIBPR-；必须在 CARIB 之前）
+				let mCaribPr = title.match(/CARIBPR[\-_ ]?(\d{6})[\-_]?(\d{1,3})(?!\d)/);
+				if (mCaribPr) {
+					let seq = mCaribPr[2].padStart(3, "0");
+					t = mCaribPr[1] + "-" + seq;
+					fhQuery = "CARIBPR-" + mCaribPr[1] + "-" + seq;
+				}
+			}
+			if (!t) {
 				// 加勒比（序号 3 位）
 				let mCarib = title.match(/CARIB[\-_ ]?(\d{6})[\-_](\d{1,3})(?!\d)/);
 				if (mCarib) {
@@ -2301,9 +2310,9 @@
 					fhQuery = "CARIB-" + mCarib[1] + "-" + seq;
 				}
 			}if (!t) {
-				// 加勒比（CARIBBEAN 是站点名，库里的番号前缀是 CARIB-；服务端
-				// 只认 CARIB，`CARIBBEAN-101026-001` 实测 notfound）
-				let mCaribbean = title.match(/CARIBBEAN[\-_ ]?(\d{6})[\-_]?(\d{1,3})(?!\d)/);
+				// 加勒比（CARIBBEAN / CARIBBEANCOM 是站点名，库里的番号前缀是
+				// CARIB-；服务端只认 CARIB，`CARIBBEAN-101026-001` 实测 notfound）
+				let mCaribbean = title.match(/CARIBBEAN(?:COM)?[\-_ ]?(\d{6})[\-_]?(\d{1,3})(?!\d)/);
 				if (mCaribbean) {
 					let seq = mCaribbean[2].padStart(3, "0");
 					t = mCaribbean[1] + "-" + seq;
