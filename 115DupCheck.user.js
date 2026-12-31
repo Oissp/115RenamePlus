@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name                115DupCheck
 // @namespace           https://github.com/Oissp/115RenamePlus/
-// @version             0.1.0-beta.3
+// @version             0.1.0-beta.4
 // @updateURL           https://raw.githubusercontent.com/Oissp/115RenamePlus/master/115DupCheck.user.js
 // @downloadURL         https://raw.githubusercontent.com/Oissp/115RenamePlus/master/115DupCheck.user.js
 // @description         115 网盘目录排重：找出完全重复的文件和同番号多版本，一键移入「待核对」子目录集中核对
@@ -931,12 +931,32 @@ function extractVideoCode(file_name, site) {
         return null;
     }
 
+    function buildIdsQuery(fids) {
+        return fids.map(function(fid, i) {
+            return 'fid%5B' + i + '%5D=' + encodeURIComponent(fid);
+        }).join('&');
+    }
+
     function buildMoveBody(targetCid, fids) {
-        let body = 'pid=' + encodeURIComponent(targetCid);
-        fids.forEach(function(fid, i) {
-            body += '&fid%5B' + i + '%5D=' + encodeURIComponent(fid);
-        });
-        return body;
+        return 'pid=' + encodeURIComponent(targetCid) + '&' + buildIdsQuery(fids);
+    }
+
+    /**
+     * 删除文件：115 是先移进回收站（可恢复），不是永久删除
+     * @returns {Promise<number>} 实际删掉的文件数
+     */
+    async function deleteFilesFrom115(fids) {
+        const list = (fids || []).map(String).filter(Boolean);
+        if (list.length === 0) return 0;
+        const res = await postForm('https://webapi.115.com/rb/delete', buildIdsQuery(list));
+        if (!res || !res.state) {
+            const msg = res && (res.error || res.msg || res.message);
+            notify('删除失败' + (msg ? '：' + msg : ''), '查重');
+            return 0;
+        }
+        removeItemsFromReport(list);
+        folderScanCache.ts = 0;
+        return list.length;
     }
 
     /**
@@ -1058,7 +1078,7 @@ function extractVideoCode(file_name, site) {
                 html += '<div style="margin-top:6px;padding:8px 10px;border:1px solid #fecaca;border-radius:8px;background:#fef2f2">'
                     + '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">'
                     + '<span style="font-size:12px;font-weight:600;color:#991b1b">' + (g.code ? escapeHtml(g.code) + ' · ' : '') + '×' + g.items.length + ' · 每个 ' + formatFileSize(g.size) + ' · 可省 ' + formatFileSize(wasted) + '</span>'
-                    + '<button data-rp-dup-act="keep-rest" data-group="' + gi + '" style="' + btnStyle + '" title="保留不带（1）/副本 这类后缀的那个，其余移入「' + REVIEW_FOLDER + '」">保留原件，其余移入</button>'
+                    + '<button data-rp-dup-act="keep-del" data-group="' + gi + '" style="' + btnStyle + '" title="保留不带（1）/副本 这类后缀的那个，其余删除（进 115 回收站，可恢复）">保留原件，其余删除</button>'
                     + '</div>'
                     + g.items.map(makeRow).join('')
                     + '</div>';
@@ -1066,7 +1086,10 @@ function extractVideoCode(file_name, site) {
         }
 
         if (report.versionGroups.length) {
-            html += '<div style="margin-top:12px;font-size:13px;font-weight:700;color:#1d4ed8">同番号 · 不同版本</div>';
+            html += '<div style="margin-top:12px;display:flex;align-items:center;justify-content:space-between;gap:8px">'
+                + '<span style="font-size:13px;font-weight:700;color:#1d4ed8">同番号 · 不同版本</span>'
+                + '<button data-rp-dup-act="move-all-versions" style="' + btnStyle + '" title="把所有同番号多版本的文件都移入「' + REVIEW_FOLDER + '」">整类移入</button>'
+                + '</div>';
             report.versionGroups.forEach(function(g, gi) {
                 const sub = g.distinctSigs > 1
                     ? g.items.length + ' 个文件 · ' + g.distinctSigs + ' 个版本'
@@ -1084,7 +1107,7 @@ function extractVideoCode(file_name, site) {
         if (!report.exactGroups.length && !report.versionGroups.length) {
             html += '<div style="margin-top:14px;padding:14px;text-align:center;font-size:13px;color:#059669">没有发现完全重复或同番号多版本的文件</div>';
         }
-        html += '<div style="margin-top:10px;padding-top:8px;border-top:1px solid #f3f4f6;font-size:11px;color:#9ca3af">「定位」= 关掉面板并在列表里高亮该文件（文件多会自动向下翻找）；「勾选」= 勾上 115 的复选框；「移入」= 移到当前目录下的「' + REVIEW_FOLDER + '」文件夹，列表没刷新的话手动刷新一下。</div>';
+        html += '<div style="margin-top:10px;padding-top:8px;border-top:1px solid #f3f4f6;font-size:11px;color:#9ca3af">「定位」= 关掉面板并在列表里高亮该文件（文件多会自动向下翻找）；「勾选」= 勾上 115 的复选框；「移入」= 移到当前目录下的「' + REVIEW_FOLDER + '」文件夹。完全重复组的「保留原件，其余删除」会进 115 回收站，可恢复。列表没刷新的话手动刷新一下。</div>';
 
         const overlay = document.createElement('div');
         overlay.id = 'rp-dup-overlay';
@@ -1136,22 +1159,49 @@ function extractVideoCode(file_name, site) {
                 return;
             }
 
-            if (act === 'keep-rest') {
+            if (act === 'keep-del') {
                 const g = lastReport && lastReport.exactGroups[parseInt(el.getAttribute('data-group'), 10)];
                 if (!g) return;
                 const keeper = pickKeeper(g.items);
                 const others = g.items.filter(function(it) { return it !== keeper; });
                 if (others.length === 0) return;
+                const fids = [];
+                others.forEach(function(it) {
+                    const arr = (it.fids && it.fids.length) ? it.fids : [it.fid];
+                    arr.forEach(function(f) { if (f) fids.push(String(f)); });
+                });
+                if (fids.length === 0) return;
+                if (!window.confirm('删除 ' + fids.length + ' 个重复文件（移进 115 回收站，可恢复），保留「' + keeper.name + '」，继续？')) return;
                 el.disabled = true;
-                el.textContent = '移入中…';
-                const n = await moveFilesToReview(others);
+                el.textContent = '删除中…';
+                const n = await deleteFilesFrom115(fids);
                 if (n > 0) {
-                    notify('保留「' + keeper.name + '」，其余 ' + n + ' 个已移入「' + REVIEW_FOLDER + '」', '查重', 5000);
+                    notify('已保留「' + keeper.name + '」，删除 ' + n + ' 个重复文件（进回收站）', '查重', 5000);
                     refreshListSoon();
                     showDupPanel(lastReport);
                 } else {
                     el.disabled = false;
-                    el.textContent = '保留原件，其余移入';
+                    el.textContent = '保留原件，其余删除';
+                }
+                return;
+            }
+
+            if (act === 'move-all-versions') {
+                const items = [];
+                (lastReport ? lastReport.versionGroups : []).forEach(function(g) {
+                    g.items.forEach(function(it) { items.push(it); });
+                });
+                if (items.length === 0) return;
+                el.disabled = true;
+                el.textContent = '移入中…';
+                const n = await moveFilesToReview(items);
+                if (n > 0) {
+                    notify(n + ' 个同番号多版本文件已移入「' + REVIEW_FOLDER + '」', '查重', 5000);
+                    refreshListSoon();
+                    showDupPanel(lastReport);
+                } else {
+                    el.disabled = false;
+                    el.textContent = '整类移入';
                 }
                 return;
             }
