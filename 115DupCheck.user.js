@@ -1233,6 +1233,8 @@ function extractVideoCode(file_name, site) {
 
     setInterval(updateButton, 1000);
 
+    console.log('[115DupCheck] 已加载', location.href);
+
     // 调试/测试用（不影响运行）
     if (typeof window !== 'undefined') {
         window.__dupCheckInternals = { buildDupReport: buildDupReport, pickKeeper: pickKeeper, looksLikeCopy: looksLikeCopy };
