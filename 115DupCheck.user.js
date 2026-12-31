@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name                115DupCheck
 // @namespace           https://github.com/Oissp/115RenamePlus/
-// @version             0.1.0-beta.1
+// @version             0.1.0-beta.2
 // @updateURL           https://raw.githubusercontent.com/Oissp/115RenamePlus/master/115DupCheck.user.js
 // @downloadURL         https://raw.githubusercontent.com/Oissp/115RenamePlus/master/115DupCheck.user.js
 // @description         115 网盘目录排重：找出完全重复的文件和同番号多版本，一键移入「待核对」子目录集中核对
@@ -80,7 +80,9 @@
      */
     function isFolderEntry(f) {
         if (!f) return true;
-        if (f.ico !== undefined && f.ico !== null && f.ico !== '') return String(f.ico) === '0';
+        const ico = f.ico === undefined || f.ico === null ? '' : String(f.ico);
+        if (ico === '0' || ico === 'folder') return true;
+        if (ico) return false; // 文件：接口里的 ico 是扩展名（mp4 / mkv …），不是 0/1
         return !f.fid;
     }
 
@@ -121,7 +123,8 @@
      * @param extraQuery 附加查询参数，如 show_sha=1
      */
     async function fetchFileListByAPI(cid, extraQuery) {
-        const PAGE_SIZE = 115;
+        // 115 列表接口单页最多 1150 条；大目录用大页，9886 个文件只要 9 个请求
+        const PAGE_SIZE = 1150;
         let allFiles = [];
         let offset = 0;
 
@@ -733,39 +736,65 @@ function extractVideoCode(file_name, site) {
     }
 
     /**
+     * 旧版界面（iframe[rel=wangpan]）的文档；新版界面返回 null
+     */
+    function getWanpanDoc() {
+        const fr = document.querySelector("iframe[rel='wangpan']");
+        try { return fr && fr.contentDocument ? fr.contentDocument : null; } catch (e) { return null; }
+    }
+
+    function isOldUIItem(el) {
+        return !!(el && el.closest && !el.classList.contains('file-list-item'));
+    }
+
+    /**
      * 在已渲染的列表项里找目标文件，依次尝试：
-     * 1) React Fiber 的 fid  2) 持久化列表的 data-index  3) 文件名（title / 文本）
+     * 新版界面：React Fiber 的 fid → data-index → 文件名
+     * 旧版界面：iframe 里的 [file_id] → [title]
      */
     function findItemInDom(fid, name) {
         const items = document.querySelectorAll('.file-list-item');
+        if (items.length > 0) {
+            if (fid) {
+                for (const item of items) {
+                    const fd = getItemFileData(item);
+                    if (fd && (String(fd.fid) === String(fid) || String(fd.cid) === String(fid))) return item;
+                }
+            }
+            if (name) {
+                for (const item of items) {
+                    const el = item.querySelector('.file-name-responsive');
+                    if (!el) continue;
+                    const t = el.getAttribute('title') || el.textContent || '';
+                    if (t.trim() === String(name).trim()) return item;
+                }
+            }
+            return null;
+        }
+
+        // 旧版界面：列表在 iframe 里
+        const doc = getWanpanDoc();
+        if (!doc) return null;
         if (fid) {
-            for (const item of items) {
-                const fd = getItemFileData(item);
-                if (fd && (String(fd.fid) === String(fid) || String(fd.cid) === String(fid))) return item;
+            for (const el of doc.querySelectorAll('li[file_id], [file_id]')) {
+                if (String(el.getAttribute('file_id')) === String(fid)) return el;
             }
         }
         if (name) {
-            for (const item of items) {
-                const el = item.querySelector('.file-name-responsive');
-                if (!el) continue;
-                const t = el.getAttribute('title') || el.textContent || '';
-                if (t.trim() === String(name).trim()) return item;
+            const target = String(name).trim();
+            for (const el of doc.querySelectorAll('li[title], [title]')) {
+                const t = (el.getAttribute('title') || '').trim();
+                if (t === target) return el;
             }
         }
         return null;
     }
 
-    function getItemName(item) {
-        const el = item.querySelector('.file-name-responsive');
-        if (!el) return '';
-        return (el.getAttribute('title') || el.textContent || '').trim();
-    }
-
     function isItemSelected(item) {
+        if (item.classList && item.classList.contains('selected')) return true;
         return item.querySelector('input[type="checkbox"]:checked') !== null
             || item.querySelector('[aria-checked="true"]') !== null
-            || item.classList.contains('checked')
-            || item.classList.contains('selected');
+            || item.classList.contains('checked');
     }
 
     function findScrollContainer() {
@@ -780,12 +809,39 @@ function extractVideoCode(file_name, site) {
     }
 
     /**
-     * 找列表项；目录文件多时 115 只渲染视口附近的行，找不到就从上到下滚一遍边滚边找
+     * 旧版界面：点 iframe 里的「加载全部」，把整页文件都渲染出来再找
+     * 文件太多（>600）时整页渲染会把标签页卡死，直接放弃
+     */
+    async function findInOldUIByLoadingAll(fid, name) {
+        const doc = getWanpanDoc();
+        if (!doc) return null;
+        const btn = doc.querySelector(".page-operate a[menu='load_all_file'], .page-operate a[menu=load_all_file]");
+        if (!btn) return null;
+        const m = (btn.getAttribute('onclick') || '').match(/load_all_files\s*,\s*(\d+)/);
+        const total = m ? parseInt(m[1], 10) : 0;
+        if (total > 600) return null;
+        try { btn.click(); } catch (e) { return null; }
+        for (let i = 0; i < 30; i++) {
+            await sleep(300);
+            const item = findItemInDom(fid, name);
+            if (item) return item;
+        }
+        return null;
+    }
+
+    /**
+     * 找列表项
+     * - 新版界面：目录文件多时 115 只渲染视口附近的行，找不到就从上到下滚一遍边滚边找
+     * - 旧版界面：列表是 iframe 分页的；找不到时（文件少）试着点「加载全部」
      * @returns {Promise<Element|null>}
      */
     async function findItemScrolling(fid, name) {
         let item = findItemInDom(fid, name);
         if (item) return item;
+
+        if (getWanpanDoc() && document.querySelectorAll('.file-list-item').length === 0) {
+            return await findInOldUIByLoadingAll(fid, name);
+        }
 
         const container = findScrollContainer();
         if (!container) return null;
@@ -839,11 +895,16 @@ function extractVideoCode(file_name, site) {
     async function toggleFileSelection(fid, name) {
         const item = await findItemScrolling(fid, name);
         if (!item) return false;
+        // 旧版界面：真正能切换选中的是 li 里的 div.checkbox（直接点 input 不会触发选中）
+        if (isOldUIItem(item)) {
+            const box = item.querySelector('.checkbox');
+            if (box) { box.click(); return isItemSelected(item); }
+        }
         const checkbox = item.querySelector('input[type="checkbox"]');
         if (checkbox) { checkbox.click(); return isItemSelected(item); }
         const ariaEl = item.querySelector('[aria-checked]');
         if (ariaEl) { ariaEl.click(); return isItemSelected(item); }
-        // 最后兜底：点一下复选框所在的包装/整行
+        // 最后兜底：点一下整行
         item.click();
         return isItemSelected(item);
     }
@@ -1115,20 +1176,40 @@ function extractVideoCode(file_name, site) {
 
     /* ===================== 入口 ===================== */
 
+    let scanning = false;
+
+    function setButtonBusy(busy) {
+        const btn = document.querySelector('[data-rp-dup-btn]');
+        if (!btn) return;
+        const label = btn.querySelector('span');
+        if (label) label.textContent = busy ? '扫描中…' : '查重';
+        btn.style.opacity = busy ? '.7' : '';
+        btn.style.pointerEvents = busy ? 'none' : '';
+    }
+
     async function dupCheckAction() {
-        const cid = getCurrentCid();
-        let files = null;
+        if (scanning) return;
+        scanning = true;
+        setButtonBusy(true);
         try {
-            files = await getFolderFiles(cid, true);
-        } catch (e) {
-            console.log('[115DupCheck] 扫描目录失败:', e);
+            const cid = getCurrentCid();
+            let files = null;
+            try {
+                files = await getFolderFiles(cid, true);
+            } catch (e) {
+                console.log('[115DupCheck] 扫描目录失败:', e);
+            }
+            if (!files || files.length === 0) {
+                notify('获取当前目录文件列表失败', '查重');
+                return;
+            }
+            lastReport = buildDupReport(files);
+            showDupPanel(lastReport);
+            console.log('[115DupCheck] 扫描完成', lastReport.total, '个文件；完全重复', lastReport.exactGroups.length, '组；同番号多版本', lastReport.versionGroups.length, '组');
+        } finally {
+            scanning = false;
+            setButtonBusy(false);
         }
-        if (!files || files.length === 0) {
-            notify('获取当前目录文件列表失败', '查重');
-            return;
-        }
-        lastReport = buildDupReport(files);
-        showDupPanel(lastReport);
     }
 
     /* ===================== 悬浮按钮 ===================== */
