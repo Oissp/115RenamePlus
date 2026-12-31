@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name                115RenamePlus
 // @namespace           https://github.com/Oissp/115RenamePlus/
-// @version             0.12.1-beta.31
+// @version             0.12.1-beta.32
 // @updateURL           https://raw.githubusercontent.com/Oissp/115RenamePlus/master/115RenamePlus.user.js
 // @downloadURL         https://raw.githubusercontent.com/Oissp/115RenamePlus/master/115RenamePlus.user.js
 // @description         根据现有的文件名<番号>查询并修改文件名
@@ -31,7 +31,6 @@
     const ICON_DB   = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6M9 12h6M9 15h3"/></svg>';
     const ICON_FC2  = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#a855f7" stroke-width="2"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>';
     const ICON_TAG  = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><circle cx="7" cy="7" r="1.5"/></svg>';
-    const ICON_DUP = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#e11d48" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
     const ICON_CLEAN = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#059669" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/></svg>';
     const ICON_SELF = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#0ea5e9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.01M6 17.5h.01"/></svg>';
     // 悬浮按钮主图标
@@ -148,13 +147,13 @@
     /**
      * 通过 API 获取当前目录的文件列表（新版UI专用，支持分页）
      */
-    async function fetchFileListByAPI(cid, extraQuery) {
+    async function fetchFileListByAPI(cid) {
         const PAGE_SIZE = 115;
         let allFiles = [];
         let offset = 0;
 
         while (true) {
-            const apiUrl = 'https://webapi.115.com/files?aid=1&cid=' + cid + '&offset=' + offset + '&limit=' + PAGE_SIZE + '&type=0&show_dir=1&fc_mix=1&natsort=1&format=json' + (extraQuery ? '&' + extraQuery : '');
+            const apiUrl = 'https://webapi.115.com/files?aid=1&cid=' + cid + '&offset=' + offset + '&limit=' + PAGE_SIZE + '&type=0&show_dir=1&fc_mix=1&natsort=1&format=json';
 
             const data = await new Promise((resolve) => {
                 GM_xmlhttpRequest({
@@ -280,7 +279,6 @@
         };
 
         menu.appendChild(mkItem('清理前缀', '移除文件名开头的引流站域名前缀', ICON_CLEAN, cleanPrefixAction));
-        menu.appendChild(mkItem('查重', '扫描当前目录：完全重复的文件 + 同番号多版本', ICON_DUP, dupCheckAction));
         menu.appendChild(makeDivider());
         menu.appendChild(mkItem('JavBus', '通过 JavBus 查询并改名', ICON_BUS, () => floatMenuAction(renameJavbus, 'javbus')));
         menu.appendChild(mkItem('JavDB', '通过 JavDB 查询并改名', ICON_DB, () => floatMenuAction(renameJavdb, 'javdb')));
@@ -2051,17 +2049,11 @@
     }
 
 
-    /* ===================== 文件夹排重 ===================== */
+    /* ===================== 改名前的同番号提示 ===================== */
 
-    // 目录扫描缓存：查重面板和「改名前的同番号提示」共用，避免反复拉列表
+    // 目录扫描缓存：预检反复触发时少拉几次列表
     const FOLDER_SCAN_TTL = 60 * 1000;
     let folderScanCache = { cid: null, ts: 0, files: null };
-
-    function escapeHtml(s) {
-        return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) {
-            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-        });
-    }
 
     /**
      * 去掉扩展名（与改名流程一致，取最后一个点之前的部分）
@@ -2081,40 +2073,15 @@
         return !f.fid;
     }
 
-    function fileSha(f) {
-        const v = f && (f.sha || f.sha1 || f.fsha);
-        return v ? String(v).trim().toLowerCase() : '';
-    }
-
-    function fileSize(f) {
-        if (!f) return 0;
-        const v = f.s !== undefined ? f.s : (f.size !== undefined ? f.size : f.file_size);
-        const n = Number(v);
-        return isNaN(n) ? 0 : n;
-    }
-
-    function formatFileSize(bytes) {
-        const n = Number(bytes) || 0;
-        if (n < 1024) return n + ' B';
-        const units = ['KB', 'MB', 'GB', 'TB'];
-        let v = n / 1024, i = 0;
-        while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
-        return (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)) + ' ' + units[i];
-    }
-
     /**
-     * 取当前目录（文件 + 文件夹）列表；show_sha=1 让接口尽量带上文件哈希，用来判断内容完全相同
+     * 取当前目录（文件 + 文件夹）列表
      */
     async function getFolderFiles(cid, force) {
         const now = Date.now();
         if (!force && folderScanCache.files && folderScanCache.cid === String(cid) && now - folderScanCache.ts < FOLDER_SCAN_TTL) {
             return folderScanCache.files;
         }
-        let files = await fetchFileListByAPI(cid, 'show_sha=1');
-        if (!Array.isArray(files) || files.length === 0) {
-            // 带 show_sha 没拿到列表就退回普通请求，保证查重还能用
-            files = await fetchFileListByAPI(cid);
-        }
+        const files = await fetchFileListByAPI(cid);
         const list = Array.isArray(files) ? files : [];
         folderScanCache = { cid: String(cid), ts: now, files: list };
         return list;
@@ -2122,7 +2089,6 @@
 
     /**
      * 版本标签：分段 / 中字 / 画质 / 无码 / 帧率
-     * 同番号的两个文件，这些标签相同就当作同一版本，不同就是不同版本
      */
     function versionInfo(name, code) {
         const base = stripExt(name);
@@ -2138,240 +2104,6 @@
         if (/无码|無碼|UNCENSORED|流出/i.test(base)) tags.push('无码');
         if (/60FPS/i.test(base)) tags.push('60fps');
         return { tags: tags, sig: tags.join('|') };
-    }
-
-    /**
-     * 分析目录文件列表，找出两类重复：
-     * 1) 完全重复：内容哈希（sha）一致 —— 同一份文件的不同文件名/副本
-     * 2) 同番号多版本：番号归一化后相同，但版本标签或内容不同
-     */
-    function buildDupReport(files) {
-        const list = (files || []).filter(function(f) { return f && f.n && !isFolderEntry(f); });
-        const report = { total: list.length, withSha: 0, exactGroups: [], versionGroups: [] };
-
-        // 1) 完全重复：sha 一致
-        const bySha = {};
-        list.forEach(function(f) {
-            const sha = fileSha(f);
-            if (!sha) return;
-            report.withSha++;
-            (bySha[sha] = bySha[sha] || []).push(f);
-        });
-        Object.keys(bySha).forEach(function(sha) {
-            const items = bySha[sha];
-            if (items.length < 2) return;
-            const size = fileSize(items[0]);
-            const code = extractVideoCode(stripExt(items[0].n));
-            report.exactGroups.push({
-                sha: sha,
-                code: code && code.fh ? code.fh : '',
-                size: size,
-                wasted: size * (items.length - 1),
-                items: items.map(function(f) { return { fid: f.fid || f.cid, name: f.n, size: fileSize(f) }; })
-            });
-        });
-        report.exactGroups.sort(function(a, b) { return b.wasted - a.wasted; });
-
-        // 2) 同番号：归一化番号相同即同组，再看版本标签是否一致
-        const byCode = new Map();
-        list.forEach(function(f) {
-            const code = extractVideoCode(stripExt(f.n));
-            if (!code || !code.fh) return;
-            const key = normCode(code.fh);
-            if (!key) return;
-            if (!byCode.has(key)) byCode.set(key, { key: key, fh: code.fh, items: [] });
-            const vi = versionInfo(f.n, code);
-            byCode.get(key).items.push({
-                fid: f.fid || f.cid,
-                name: f.n,
-                size: fileSize(f),
-                sha: fileSha(f),
-                tags: vi.tags,
-                sig: vi.sig
-            });
-        });
-        byCode.forEach(function(g) {
-            if (g.items.length < 2) return;
-            // 同一内容（sha 相同）的多个副本折叠成一条，只当做一个版本
-            const seen = {};
-            const uniq = [];
-            g.items.forEach(function(it) {
-                if (it.sha && seen[it.sha]) { seen[it.sha].copies++; return; }
-                it.copies = 1;
-                if (it.sha) seen[it.sha] = it;
-                uniq.push(it);
-            });
-            // 折叠完只剩一种内容 → 纯粹的「完全重复」，上面已经列过，不重复提示
-            if (uniq.length < 2) return;
-            g.items = uniq;
-            g.distinctSigs = new Set(g.items.map(function(i) { return i.sig; })).size;
-            g.items.sort(function(a, b) {
-                if (a.sig !== b.sig) return a.sig < b.sig ? -1 : 1;
-                return b.size - a.size;
-            });
-            report.versionGroups.push(g);
-        });
-        report.versionGroups.sort(function(a, b) {
-            return b.items.length - a.items.length || (a.key < b.key ? -1 : 1);
-        });
-        return report;
-    }
-
-    function closeDupPanel() {
-        const old = document.getElementById('rp-dup-overlay');
-        if (old) old.remove();
-    }
-
-    /**
-     * 关掉面板并在 115 列表里滚动、高亮对应文件
-     */
-    function locateFileItem(fid) {
-        const item = findItemByFid(fid);
-        if (!item) {
-            GM_notification(getDetails('', '列表里没找到该文件，可能列表已刷新'));
-            return false;
-        }
-        closeDupPanel();
-        try { item.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
-        catch (e) { item.scrollIntoView(); }
-        const prevOutline = item.style.outline;
-        const prevOffset = item.style.outlineOffset;
-        item.style.outline = '2px solid #2563eb';
-        item.style.outlineOffset = '-2px';
-        setTimeout(function() {
-            item.style.outline = prevOutline;
-            item.style.outlineOffset = prevOffset;
-        }, 3000);
-        return true;
-    }
-
-    /**
-     * 勾选/取消勾选 115 列表里的文件（只点它自带的复选框，不做删除）
-     * @param onlySelect true 时只勾选、不取消
-     */
-    function toggleFileSelection(fid, onlySelect) {
-        const item = findItemByFid(fid);
-        if (!item) return false;
-        if (onlySelect && isItemSelected(item)) return true;
-        const checkbox = item.querySelector('input[type="checkbox"]');
-        if (checkbox) { checkbox.click(); return isItemSelected(item); }
-        const ariaEl = item.querySelector('[aria-checked]');
-        if (ariaEl) { ariaEl.click(); return isItemSelected(item); }
-        return false;
-    }
-
-    /**
-     * 展示排重结果面板
-     */
-    function showDupPanel(report) {
-        closeDupPanel();
-
-        const btnStyle = 'border:1px solid #d1d5db;background:#fff;color:#374151;border-radius:6px;padding:1px 8px;font-size:12px;line-height:18px;cursor:pointer;margin-left:6px;white-space:nowrap';
-        const chipStyle = 'display:inline-block;margin-left:4px;padding:0 5px;border-radius:5px;background:#e0e7ff;color:#3730a3;font-size:11px;line-height:16px';
-        const rowBtn = function(act, fid, label) {
-            return '<button data-rp-dup-act="' + act + '" data-fid="' + escapeHtml(fid) + '" style="' + btnStyle + '">' + label + '</button>';
-        };
-        const makeRow = function(it) {
-            const chips = (it.tags || []).map(function(t) { return '<span style="' + chipStyle + '">' + escapeHtml(t) + '</span>'; }).join('')
-                + (it.copies > 1 ? '<span style="' + chipStyle + '">×' + it.copies + ' 份</span>' : '');
-            return '<div style="display:flex;align-items:center;gap:6px;padding:5px 0;border-top:1px dashed #e5e7eb">'
-                + '<span style="flex:1;min-width:0;word-break:break-all;font-size:12px;color:#111827">' + escapeHtml(it.name) + chips + '</span>'
-                + '<span style="flex:none;font-size:11px;color:#6b7280;white-space:nowrap">' + formatFileSize(it.size) + '</span>'
-                + rowBtn('locate', it.fid, '定位') + rowBtn('pick', it.fid, '勾选')
-                + '</div>';
-        };
-
-        let html = '';
-        html += '<div style="display:flex;align-items:center;justify-content:space-between">'
-            + '<div style="font-size:15px;font-weight:700;color:#111827">文件夹排重</div>'
-            + '<button data-rp-dup-act="close" style="border:none;background:transparent;font-size:22px;line-height:1;cursor:pointer;color:#6b7280">×</button>'
-            + '</div>';
-        html += '<div style="font-size:12px;color:#6b7280;margin-top:4px">扫描 ' + report.total + ' 个文件 · 完全重复 ' + report.exactGroups.length + ' 组 · 同番号多版本 ' + report.versionGroups.length + ' 组</div>';
-
-        if (report.withSha === 0) {
-            html += '<div style="margin-top:8px;padding:6px 8px;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;font-size:12px;color:#92400e">列表接口这次没带文件哈希（sha），判断不了内容是否完全相同；下面的「同番号」结果不受影响。</div>';
-        }
-
-        if (report.exactGroups.length) {
-            html += '<div style="margin-top:12px;font-size:13px;font-weight:700;color:#b91c1c">完全重复（内容一模一样）</div>';
-            report.exactGroups.forEach(function(g, gi) {
-                html += '<div style="margin-top:6px;padding:8px 10px;border:1px solid #fecaca;border-radius:8px;background:#fef2f2">'
-                    + '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">'
-                    + '<span style="font-size:12px;font-weight:600;color:#991b1b">' + (g.code ? escapeHtml(g.code) + ' · ' : '') + '×' + g.items.length + ' · 每个 ' + formatFileSize(g.size) + ' · 可省 ' + formatFileSize(g.wasted) + '</span>'
-                    + '<button data-rp-dup-act="pick-rest" data-group="' + gi + '" style="' + btnStyle + '">勾选其余</button>'
-                    + '</div>'
-                    + g.items.map(makeRow).join('')
-                    + '</div>';
-            });
-        }
-
-        if (report.versionGroups.length) {
-            html += '<div style="margin-top:12px;font-size:13px;font-weight:700;color:#1d4ed8">同番号 · 不同版本</div>';
-            report.versionGroups.forEach(function(g) {
-                const sub = g.distinctSigs > 1
-                    ? g.items.length + ' 个文件 · ' + g.distinctSigs + ' 个版本'
-                    : g.items.length + ' 个文件 · 版本标记相同，但内容不同（可能不同压制）';
-                html += '<div style="margin-top:6px;padding:8px 10px;border:1px solid #bfdbfe;border-radius:8px;background:#eff6ff">'
-                    + '<div style="font-size:12px;font-weight:600;color:#1e40af">' + escapeHtml(g.fh) + ' <span style="font-weight:400;color:#6b7280">' + sub + '</span></div>'
-                    + g.items.map(makeRow).join('')
-                    + '</div>';
-            });
-        }
-
-        if (!report.exactGroups.length && !report.versionGroups.length) {
-            html += '<div style="margin-top:14px;padding:14px;text-align:center;font-size:13px;color:#059669">没有发现完全重复或同番号多版本的文件</div>';
-        }
-        html += '<div style="margin-top:10px;padding-top:8px;border-top:1px solid #f3f4f6;font-size:11px;color:#9ca3af">「定位」= 关掉面板并在列表里高亮该文件；「勾选」= 勾上 115 的复选框，确认无误后自己点删除。</div>';
-
-        const overlay = document.createElement('div');
-        overlay.id = 'rp-dup-overlay';
-        overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:20px;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif';
-        const panel = document.createElement('div');
-        panel.style.cssText = 'width:min(640px,100%);max-height:80vh;overflow:auto;background:#fff;border-radius:12px;box-shadow:0 20px 50px rgba(0,0,0,.3);padding:14px 16px';
-        panel.innerHTML = html;
-        overlay.appendChild(panel);
-        document.body.appendChild(overlay);
-
-        overlay.addEventListener('click', function(e) {
-            if (e.target === overlay) { closeDupPanel(); return; }
-            const el = e.target.closest ? e.target.closest('[data-rp-dup-act]') : null;
-            if (!el) return;
-            const act = el.getAttribute('data-rp-dup-act');
-            if (act === 'close') { closeDupPanel(); return; }
-            if (act === 'locate') { locateFileItem(el.getAttribute('data-fid')); return; }
-            if (act === 'pick') {
-                const sel = toggleFileSelection(el.getAttribute('data-fid'));
-                el.textContent = sel ? '取消勾选' : '勾选';
-                return;
-            }
-            if (act === 'pick-rest') {
-                const g = report.exactGroups[parseInt(el.getAttribute('data-group'), 10)];
-                if (!g) return;
-                // 保留第一个，其余勾上
-                g.items.slice(1).forEach(function(it) { toggleFileSelection(it.fid, true); });
-                el.textContent = '已勾选其余';
-                el.disabled = true;
-                el.style.opacity = '.6';
-            }
-        });
-    }
-
-    /**
-     * 悬浮菜单「查重」：扫描当前目录，弹出排重面板
-     */
-    async function dupCheckAction() {
-        const cid = getCurrentCid();
-        let files = null;
-        try {
-            files = await getFolderFiles(cid, true);
-        } catch (e) {
-            console.log('[115RenamePlus] 扫描目录失败:', e);
-        }
-        if (!files || files.length === 0) {
-            GM_notification(getDetails('', '获取当前目录文件列表失败'));
-            return;
-        }
-        showDupPanel(buildDupReport(files));
     }
 
     /**
