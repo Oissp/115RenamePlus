@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name                115DupCheck
 // @namespace           https://github.com/Oissp/115RenamePlus/
-// @version             0.1.0-beta.2
+// @version             0.1.0-beta.3
 // @updateURL           https://raw.githubusercontent.com/Oissp/115RenamePlus/master/115DupCheck.user.js
 // @downloadURL         https://raw.githubusercontent.com/Oissp/115RenamePlus/master/115DupCheck.user.js
 // @description         115 网盘目录排重：找出完全重复的文件和同番号多版本，一键移入「待核对」子目录集中核对
@@ -34,7 +34,7 @@
     const ICON_DUP = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
 
     const FLOAT_STYLE = `
-        [data-rp-dup-float]{position:fixed;right:20px;bottom:20px;z-index:2147483646;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-user-select:none;user-select:none}
+        [data-rp-dup-float]{position:fixed;right:20px;bottom:136px;z-index:2147483646;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-user-select:none;user-select:none}
         html body [data-rp-dup-btn]{display:flex!important;align-items:center!important;gap:6px!important;padding:9px 16px!important;border:none!important;border-radius:999px!important;cursor:grab;background:linear-gradient(135deg,#0ea5e9,#6366f1)!important;color:#fff!important;font-size:13px!important;font-weight:600!important;line-height:1!important;box-shadow:0 4px 16px rgba(14,165,233,.35)!important;transition:transform .15s,box-shadow .15s}
         html body [data-rp-dup-btn]:hover{transform:translateY(-2px)!important;box-shadow:0 6px 22px rgba(14,165,233,.5)!important}
     `;
